@@ -1,0 +1,125 @@
+import numpy as np
+from scipy.integrate import solve_ivp
+import matplotlib.pyplot as plt
+
+# ===============================
+# Constants
+# ===============================
+R = 8.314  # J/mol/K
+
+# ===============================
+# Adsorption parameters
+# ===============================
+qmax = 0.35          # mol/kg
+
+kads0 = 2.0          # 1/s
+Eads = 30e3          # J/mol
+
+kdes0 = 1e-2         # 1/s
+Edes = 40e3          # J/mol
+
+# ===============================
+# Cyclic operating conditions
+# ===============================
+cycle_time = 1800        # 30 min per step (s)
+P_CO2_high = 1.0         # bar (CO2 feed)
+P_CO2_low = 0.0          # bar (N2 purge)
+
+T_ads = 673              # 400 °C (K)
+T_des = 873              # 600 °C (K)
+
+# ===============================
+# Cycle logic
+# ===============================
+def cycle_phase(t):
+    """
+    0 → adsorption step
+    1 → desorption step
+    """
+    return int((t // cycle_time) % 2)
+
+def P_CO2(t):
+    return P_CO2_high if cycle_phase(t) == 0 else P_CO2_low
+
+def temperature(t):
+    return T_ads if cycle_phase(t) == 0 else T_des
+
+# ===============================
+# Model equations
+# ===============================
+def model(t, y, adsorption=True):
+    CO2, q = y
+
+    T = temperature(t)
+    P = P_CO2(t)
+
+    if adsorption:
+        kads = kads0 * np.exp(-Eads / (R * T))
+        kdes = kdes0 * np.exp(-Edes / (R * T))
+
+        theta = q / qmax
+        r_ads = kads * P * (1 - theta)
+        r_des = kdes * theta
+    else:
+        r_ads = 0.0
+        r_des = 0.0
+
+    dCO2_dt = -r_ads + r_des
+    dq_dt = r_ads - r_des
+
+    return [dCO2_dt, dq_dt]
+
+# ===============================
+# Time domain
+# ===============================
+t_start = 0
+t_end = 12000              # several cycles
+t_eval = np.linspace(t_start, t_end, 4000)
+
+# ===============================
+# Initial conditions
+# ===============================
+y0 = [0.0, 0.0]  # [CO2_gas, q]
+
+# ===============================
+# Solve ODEs
+# ===============================
+sol_ads = solve_ivp(
+    lambda t, y: model(t, y, adsorption=True),
+    (t_start, t_end),
+    y0,
+    t_eval=t_eval
+)
+
+sol_noads = solve_ivp(
+    lambda t, y: model(t, y, adsorption=False),
+    (t_start, t_end),
+    y0,
+    t_eval=t_eval
+)
+
+# ===============================
+# Plot results
+# ===============================
+plt.figure(figsize=(10, 7))
+
+# --- Gas-phase CO2 ---
+plt.subplot(2, 1, 1)
+plt.plot(sol_ads.t, sol_ads.y[0], label="CO₂ (with adsorption)")
+plt.plot(sol_noads.t, sol_noads.y[0], "--", label="CO₂ (no adsorption)")
+plt.ylabel("Gas-phase CO₂")
+plt.title("Cyclic CO₂ adsorption–desorption")
+plt.legend()
+plt.grid(True)
+
+# --- Solid loading ---
+plt.subplot(2, 1, 2)
+plt.plot(sol_ads.t, sol_ads.y[1], label="q (with adsorption)")
+plt.plot(sol_noads.t, sol_noads.y[1], "--", label="q (no adsorption)")
+plt.ylabel("q (mol/kg)")
+plt.xlabel("Time (s)")
+plt.legend()
+plt.grid(True)
+
+plt.tight_layout()
+plt.show()
